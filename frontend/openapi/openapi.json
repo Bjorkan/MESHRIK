@@ -6820,7 +6820,7 @@
   "info": {
     "description": "MESHRIK exposes the MeshCore companion radio as a local REST and WebSocket API.\n\nREST endpoints are mounted below `/api`. The live WebSocket stream is available at `/api/ws` for health, message, raw-packet, contact, and telemetry events.\n\n**Trusted network note:** MESHRIK is designed for trusted local networks. Optional HTTP Basic auth can be enabled for the whole app, but operators should pair it with HTTPS when credentials cross the network.",
     "title": "MESHRIK for MeshCore API",
-    "version": "3.17.1"
+    "version": "3.18.0"
   },
   "openapi": "3.1.0",
   "paths": {
