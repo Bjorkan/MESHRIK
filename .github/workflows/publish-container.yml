@@ -18,11 +18,6 @@ on:
 permissions:
   contents: read
 
-# Only pushes to main may cancel earlier main pushes. All other runs have unique groups.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: bjorkan/meshrik
@@ -33,16 +28,68 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
+      release_tag: ${{ steps.release.outputs.tag }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event_name == 'release' && github.event.release.tag_name || github.sha }}
 
       - name: Resolve source SHA
         id: commit
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Validate explicit release request
+        id: release
+        if: github.repository == 'Bjorkan/MESHRIK' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker=.github/release-version
+          if [[ ! -f "$marker" ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            exit 0
+          fi
+          if git diff --quiet "$BEFORE" HEAD -- "$marker"; then
+            exit 0
+          fi
+          tag=$(cat "$marker")
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid release tag" >&2; exit 1; }
+          TAG="$tag" BEFORE="$BEFORE" python3 - <<'PY'
+          import json, os, subprocess, tomllib
+          from pathlib import Path
+          tag = os.environ["TAG"]
+          version = tag[1:]
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          backend_lock = tomllib.loads(Path("uv.lock").read_text())["package"]
+          npm_lock = json.loads(Path("frontend/package-lock.json").read_text())
+          versions = [
+              project["version"],
+              next(p["version"] for p in backend_lock if p["name"] == project["name"]),
+              json.loads(Path("frontend/package.json").read_text())["version"],
+              npm_lock["version"],
+              npm_lock["packages"][""]["version"],
+          ]
+          if any(v != version for v in versions):
+              raise SystemExit("Release marker disagrees with a manifest or lockfile")
+          previous = tomllib.loads(subprocess.check_output(
+              ["git", "show", os.environ["BEFORE"] + ":pyproject.toml"], text=True
+          ))["project"]["version"]
+          if tuple(map(int, previous.split("."))) >= tuple(map(int, version.split("."))):
+              raise SystemExit("Release version must increase")
+          PY
+          if target=$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null); then
+            if [[ "$EVENT" != push || "$target" != "$(git rev-parse HEAD)" ]]; then
+              echo "Release tag already exists at another commit" >&2
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   backend-checks:
     needs: source
@@ -146,6 +193,31 @@ jobs:
         run: npm run build
         working-directory: frontend
 
+      - name: Build and verify release ZIP
+        if: needs.source.outputs.release_tag != ''
+        env:
+          TAG: ${{ needs.source.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash=$(git rev-parse --short HEAD)
+          mkdir -p release-bundle
+          zip="$PWD/release-bundle/meshrik-prebuilt-frontend-$TAG-$hash.zip"
+          scripts/build/package_release_artifact.sh --version "${TAG#v}" --full-git-hash "$(git rev-parse HEAD)" --git-hash "$hash" --output "$zip"
+          unzip -tq "$zip"
+          unzip -p "$zip" MESHRIK/build_info.json | jq -e --arg v "${TAG#v}" --arg sha "$hash" '.version == $v and .commit_hash == $sha and .build_source == "prebuilt-release"'
+          scripts/build/extract_release_notes.sh --version "${TAG#v}" --output "$PWD/release-bundle/notes.md"
+          test -s release-bundle/notes.md
+
+      - name: Save verified release bundle
+        if: needs.source.outputs.release_tag != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: meshrik-stable-release
+          path: release-bundle/
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     needs: [source, backend-checks, frontend-checks]
     if: >-
@@ -157,6 +229,8 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -208,9 +282,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern={{version}},value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+            type=semver,pattern={{version}},value=${{ needs.source.outputs.release_tag || github.event.release.tag_name }},enable=${{ github.event_name == 'release' || needs.source.outputs.release_tag != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.source.outputs.release_tag || github.event.release.tag_name }},enable=${{ github.event_name == 'release' || needs.source.outputs.release_tag != '' }}
+            type=raw,value=latest,enable=${{ (github.event_name == 'release' && !github.event.release.prerelease) || needs.source.outputs.release_tag != '' }}
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
             type=raw,value=sha-${{ steps.commit.outputs.full }}
@@ -287,3 +361,73 @@ jobs:
               source_url: $url
             }}')
           gh api --method POST repos/Bjorkan/HA-MESHRIK/dispatches --input - <<<"${payload}"
+
+  publish-github-release:
+    needs: [source, publish]
+    if: github.repository == 'Bjorkan/MESHRIK' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.source.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      DISPATCH_TOKEN: ${{ secrets.HA_MESHRIK_DISPATCH_TOKEN }}
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: meshrik-stable-release
+          path: release-bundle
+
+      - name: Publish stable GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.source.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-bundle/meshrik-prebuilt-frontend-"$TAG"-*.zip)
+          [[ "${#files[@]}" == 1 && -s release-bundle/notes.md ]]
+          asset="${files[0]##*/}"
+          if release=$(gh release view "$TAG" --json isDraft,assets,url 2>/dev/null); then
+            if jq -e '.isDraft' <<<"$release" >/dev/null; then
+              echo "Draft $TAG already exists; inspect it rather than overwriting it." >&2
+              exit 1
+            fi
+            jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' <<<"$release" >/dev/null
+          else
+            gh release create "$TAG" "${files[0]}" --draft --target "$SOURCE_SHA" \
+              --title "$TAG" --notes-file release-bundle/notes.md
+            gh release edit "$TAG" --draft=false --latest
+          fi
+          target=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          [[ "$target" == "$SOURCE_SHA" ]]
+          gh release view "$TAG" --json isDraft,assets,url \
+            | jq -er --arg asset "$asset" 'select(.isDraft == false and any(.assets[]; .name == $asset)) | "url=" + .url' >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN does not fire the repository's release-triggered workflow.
+      - name: Notify HA-MESHRIK of stable publication
+        if: env.DISPATCH_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.HA_MESHRIK_DISPATCH_TOKEN }}
+          TAG: ${{ needs.source.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        shell: bash
+        run: |
+          payload=$(jq -n \
+            --arg version "${TAG#v}" \
+            --arg sha "$SOURCE_SHA" \
+            --arg digest "$IMAGE_DIGEST" \
+            --arg url "$RELEASE_URL" \
+            '{event_type: "meshrik-stable-published", client_payload: {
+              source_version: $version,
+              source_sha: $sha,
+              image_digest: $digest,
+              source_url: $url
+            }}')
+          gh api --method POST repos/Bjorkan/HA-MESHRIK/dispatches --input - <<<"$payload"

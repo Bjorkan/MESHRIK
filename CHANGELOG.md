@@ -1,3 +1,12 @@
+## [3.18.0] - 2026-12-09
+
+- Added a Swedish interface and fixed support for Home Assistant Ingress URL prefixes.
+- Added an optional virtual Companion TCP listener with contact and channel sync, messaging, and support for idle clients. It is off by default and intended only for trusted networks. Compatibility with specific Android and iOS app releases has not been verified.
+- Added a Radio Activity dashboard, a radio job scheduler, and clearer connection, recovery, and pending-operation states.
+- Improved reliability of message ingest, acknowledgments, retransmission, packet tracking, and historical decryption, including recovery after a restart.
+- Added configurable MQTT broker profiles, payload filters, queueing on disconnect, MeshRank integration, and improved repeater telemetry.
+- Improved navigation, accessibility, mobile layouts, loading and error feedback, and updated dependencies and documentation.
+
 ## [3.17.1] - 2026-07-26
 
 - Feature: Auto-retry with flood for no-response-heard repeater login
