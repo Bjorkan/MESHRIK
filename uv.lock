@@ -1328,17 +1328,18 @@ wheels = [
 
 [[package]]
 name = "meshcore"
-version = "2.3.16"
+version = "2.3.24"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bleak" },
+    { name = "dbus-fast", marker = "sys_platform == 'linux'" },
     { name = "pycayennelpp" },
     { name = "pycryptodome" },
     { name = "pyserial-asyncio-fast" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/be/a5/46b80a4cffc035489407fc270f7b944b5a843722079439ef5ffef85f672c/meshcore-2.3.16.tar.gz", hash = "sha256:1d4dc3da824ac2d79c3091efef31948c8bae93e84f7d105941331a48d6a647d0", size = 110192, upload-time = "2026-10-14T15:19:09.182Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/85/684826a43608fa0a3b972fc4c0d78e940be527efd5d87b0563c9edc06e3a/meshcore-2.3.24.tar.gz", hash = "sha256:c78caf5dca71578753ea1f2887b13ecfb1d431bd0bbad2eeeb4cbeb00004c5e3", size = 165125, upload-time = "2026-12-09T00:43:04.003Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/b7/2df40bfa1f16ff95e4f3db5153dc4991fb550c111e23402cf08e0478e9a3/meshcore-2.3.16-py3-none-any.whl", hash = "sha256:b9f4110ef72bafa1fb096b7720001b020494c0da370f497b78579059a07ca554", size = 67635, upload-time = "2026-10-14T15:19:07.876Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/f9/1cdd6d7a0e2770e43730bf58702e9712663d746359c6da8120b1287b1c9e/meshcore-2.3.24-py3-none-any.whl", hash = "sha256:783fade9d3042f2cbd2871229f66ea23f7b8d3d297d0ca32ff59c9b7e0a272dc", size = 87964, upload-time = "2026-12-09T00:43:02.496Z" },
 ]
 
 [[package]]
@@ -1381,7 +1382,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.38.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "meshcore", specifier = "==2.3.16" },
+    { name = "meshcore", specifier = "==2.3.24" },
     { name = "pycryptodome", specifier = ">=3.20.0" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
     { name = "pynacl", specifier = ">=1.5.0" },
